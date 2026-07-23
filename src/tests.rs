@@ -65,21 +65,24 @@ macro_rules! assert_event_occurs {
 }
 
 #[test]
-fn start_file_includes_playlist_entry_id() {
+fn loadfile_and_start_file_share_playlist_entry_id() {
     let mpv = Mpv::new().unwrap();
     mpv.set_property("vo", "null").unwrap();
-    mpv.command("loadfile", &["test-data/jellyfish.mp4", "append-play"])
+    let result = mpv
+        .command_ret("loadfile", &["test-data/jellyfish.mp4", "append-play"])
         .unwrap();
+    let returned_playlist_entry_id = result.get_i64("playlist_entry_id").unwrap();
 
     let playlist_pos: i64 = mpv.get_property("playlist-current-pos").unwrap();
     let expected_playlist_entry_id: i64 = mpv
         .get_property(&format!("playlist/{playlist_pos}/id"))
         .unwrap();
+    assert_eq!(returned_playlist_entry_id, expected_playlist_entry_id);
 
     loop {
         match mpv.wait_event(10.) {
             Some(Ok(Event::StartFile { playlist_entry_id })) => {
-                assert_eq!(playlist_entry_id, expected_playlist_entry_id);
+                assert_eq!(playlist_entry_id, returned_playlist_entry_id);
                 break;
             }
             Some(Ok(_)) => continue,

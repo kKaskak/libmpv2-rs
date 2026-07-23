@@ -19,10 +19,11 @@ pub use self::errors::*;
 use super::*;
 
 use std::{
-    ffi::CString,
+    ffi::{CStr, CString},
     mem::MaybeUninit,
     ops::Deref,
     ptr::{self, NonNull},
+    slice,
 };
 
 fn mpv_err<T>(ret: T, err: ctype::c_int) -> Result<T> {
@@ -151,6 +152,45 @@ unsafe impl<'a> GetData for MpvStr<'a> {
 
     fn get_format() -> Format {
         Format::String
+    }
+}
+
+/// An owned result returned by an mpv command.
+pub struct MpvNode(libmpv2_sys::mpv_node);
+
+impl MpvNode {
+    /// Return an integer value from a node map.
+    pub fn get_i64(&self, key: &str) -> Option<i64> {
+        if self.0.format != mpv_format::Map {
+            return None;
+        }
+
+        let list = unsafe { self.0.u.list.as_ref()? };
+        let len = usize::try_from(list.num).ok()?;
+        if len == 0 || list.keys.is_null() || list.values.is_null() {
+            return None;
+        }
+
+        let keys = unsafe { slice::from_raw_parts(list.keys, len) };
+        let values = unsafe { slice::from_raw_parts(list.values, len) };
+
+        keys.iter().zip(values).find_map(|(key_ptr, value)| {
+            let key_ptr = *key_ptr;
+            if key_ptr.is_null()
+                || unsafe { CStr::from_ptr(key_ptr) }.to_bytes() != key.as_bytes()
+                || value.format != mpv_format::Int64
+            {
+                return None;
+            }
+
+            Some(unsafe { value.u.int64 })
+        })
+    }
+}
+
+impl Drop for MpvNode {
+    fn drop(&mut self) {
+        unsafe { libmpv2_sys::mpv_free_node_contents(&mut self.0) };
     }
 }
 
@@ -406,6 +446,26 @@ impl Mpv {
         mpv_err((), unsafe {
             libmpv2_sys::mpv_command(self.ctx.as_ptr(), ptrs.as_mut_ptr())
         })
+    }
+
+    /// Send a command to the player and return its command-specific result.
+    pub fn command_ret(&self, name: &str, args: &[&str]) -> Result<MpvNode> {
+        let mut cstr_args: Vec<CString> = Vec::with_capacity(args.len() + 1);
+        cstr_args.push(CString::new(name)?);
+
+        for arg in args {
+            cstr_args.push(CString::new(*arg)?);
+        }
+
+        let mut ptrs: Vec<_> = cstr_args.iter().map(|cstr| cstr.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+
+        let mut result = MaybeUninit::uninit();
+        mpv_err((), unsafe {
+            libmpv2_sys::mpv_command_ret(self.ctx.as_ptr(), ptrs.as_mut_ptr(), result.as_mut_ptr())
+        })?;
+
+        Ok(MpvNode(unsafe { result.assume_init() }))
     }
 
     /// Set a property to a given value. Properties are essentially variables which
