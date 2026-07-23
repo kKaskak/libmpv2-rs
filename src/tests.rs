@@ -65,6 +65,30 @@ macro_rules! assert_event_occurs {
 }
 
 #[test]
+fn start_file_includes_playlist_entry_id() {
+    let mpv = Mpv::new().unwrap();
+    mpv.set_property("vo", "null").unwrap();
+    mpv.command("loadfile", &["test-data/jellyfish.mp4", "append-play"])
+        .unwrap();
+
+    let playlist_pos: i64 = mpv.get_property("playlist-current-pos").unwrap();
+    let expected_playlist_entry_id: i64 = mpv
+        .get_property(&format!("playlist/{playlist_pos}/id"))
+        .unwrap();
+
+    loop {
+        match mpv.wait_event(10.) {
+            Some(Ok(Event::StartFile { playlist_entry_id })) => {
+                assert_eq!(playlist_entry_id, expected_playlist_entry_id);
+                break;
+            }
+            Some(Ok(_)) => continue,
+            event => panic!("StartFile did not occur, got: {event:?}"),
+        }
+    }
+}
+
+#[test]
 fn events() {
     let mpv = Mpv::new().unwrap();
     mpv.disable_deprecated_events().unwrap();
@@ -101,7 +125,7 @@ fn events() {
     assert!(mpv.wait_event(3.).is_none());
     mpv.command("loadfile", &["test-data/jellyfish.mp4", "append-play"])
         .unwrap();
-    assert_event_occurs!(mpv, 10., Ok(Event::StartFile));
+    assert_event_occurs!(mpv, 10., Ok(Event::StartFile { .. }));
     assert_event_occurs!(
         mpv,
         10.,
@@ -123,7 +147,7 @@ fn events() {
     assert_event_occurs!(mpv, 3., Ok(Event::AudioReconfig));
     assert_event_occurs!(mpv, 3., Ok(Event::VideoReconfig));
     assert_event_occurs!(mpv, 3., Ok(Event::EndFile(mpv_end_file_reason::Stop)));
-    assert_event_occurs!(mpv, 3., Ok(Event::StartFile));
+    assert_event_occurs!(mpv, 3., Ok(Event::StartFile { .. }));
     assert_event_occurs!(
         mpv,
         3.,
